@@ -1,0 +1,18 @@
+=== Multimodal Model Samples (Conditioned on CIFAR-10 Images) ===
+Format: [Class Label] -> Model Output
+Training: 5000 steps, synthetic captions "this is a <class>"
+Final training loss: 0.3861
+
+[    airplane] -> "this is a plane"
+[  automobile] -> "this is a car"
+[        bird] -> "this is a bird"
+[         cat] -> "this is a cat"
+[        deer] -> "this is a deer"
+[         dog] -> "this is a dog"
+[        frog] -> "this is a frog"
+[       horse] -> "this is a horse"
+[        ship] -> "this is a ship"
+[       truck] -> "this is a truck"
+
+Note: Model learned to associate image class with correct caption template.
+Cross-attention shows model attends to central patches when predicting class word.

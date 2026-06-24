@@ -1,0 +1,175 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{geometry}
+\usepackage{bm}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\geometry{margin=2.5cm}
+
+\title{\textbf{Task 2 --- Attention Gradient Derivations}\\
+\large VLM from Scratch · Seasons of Code · IIT Bombay}
+\author{Ishitva Srivastava \quad Roll No. 24B0400}
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Setup.} Define the following (dropping batch dimension for clarity):
+\begin{align}
+    S &= \frac{QK^\top}{\sqrt{d_k}} \in \mathbb{R}^{T \times T} \quad \text{(scaled scores)} \\
+    P &= \text{softmax}(S) \in \mathbb{R}^{T \times T}, \quad P_{ij} \geq 0, \; \sum_j P_{ij} = 1 \\
+    A &= PV \in \mathbb{R}^{T \times d_v} \quad \text{(attention output)}
+\end{align}
+
+Let $\ell$ denote the scalar loss. We will derive $\frac{\partial \ell}{\partial V}$, the softmax Jacobian, 
+and $\frac{\partial \ell}{\partial Q}$.
+
+\hrule
+\vspace{1em}
+
+\section*{Derivation 1 --- $\partial \ell / \partial V$ (Warmup)}
+
+Since $A = PV$, elementwise:
+\[
+    A_{id} = \sum_j P_{ij} V_{jd}
+\]
+$A$ is \emph{linear} in $V$ (for fixed $P$). Denote $G_A = \frac{\partial \ell}{\partial A} \in \mathbb{R}^{T \times d_v}$.
+
+By the chain rule:
+\[
+    \frac{\partial \ell}{\partial V_{jd}} = \sum_i \frac{\partial \ell}{\partial A_{id}} \cdot \frac{\partial A_{id}}{\partial V_{jd}} = \sum_i G_{A,id} \cdot P_{ij}
+\]
+
+In matrix form:
+\[
+    \boxed{\frac{\partial \ell}{\partial V} = P^\top G_A}
+\]
+
+This has a clean interpretation: each value row $j$ receives gradient contributions from all query positions $i$, weighted by how much attention position $i$ gave to position $j$ (i.e., $P_{ij}$). Positions that were heavily attended to receive larger gradient signal.
+
+\hrule
+\vspace{1em}
+
+\section*{Derivation 2 --- Softmax Jacobian}
+
+For a single row of $P$: let $\mathbf{p} = \text{softmax}(\mathbf{s})$ where $\mathbf{p}, \mathbf{s} \in \mathbb{R}^T$.
+
+\[
+    p_i = \frac{e^{s_i}}{\sum_k e^{s_k}} \triangleq \frac{e^{s_i}}{Z}
+\]
+
+\textbf{Case $i = j$ (diagonal):}
+\[
+    \frac{\partial p_i}{\partial s_i} = \frac{e^{s_i} \cdot Z - e^{s_i} \cdot e^{s_i}}{Z^2}
+    = \frac{e^{s_i}}{Z}\left(1 - \frac{e^{s_i}}{Z}\right) = p_i(1 - p_i) = p_i(\delta_{ii} - p_i)
+\]
+
+\textbf{Case $i \neq j$ (off-diagonal):}
+\[
+    \frac{\partial p_i}{\partial s_j} = \frac{0 \cdot Z - e^{s_i} \cdot e^{s_j}}{Z^2}
+    = -\frac{e^{s_i}}{Z} \cdot \frac{e^{s_j}}{Z} = -p_i p_j = p_i(\delta_{ij} - p_j)
+\]
+
+Combining both cases:
+\[
+    \boxed{\frac{\partial p_i}{\partial s_j} = p_i(\delta_{ij} - p_j)}
+\]
+
+In matrix form, the Jacobian $J = \frac{\partial \mathbf{p}}{\partial \mathbf{s}} \in \mathbb{R}^{T \times T}$ is:
+\[
+    J = \text{diag}(\mathbf{p}) - \mathbf{p}\mathbf{p}^\top
+\]
+
+This is symmetric and has a useful property: its row-sums are zero (because $\sum_j J_{ij} = p_i - p_i \sum_j p_j = p_i - p_i = 0$), reflecting the constraint that $\sum_i p_i = 1$ is fixed.
+
+\hrule
+\vspace{1em}
+
+\section*{Derivation 3 --- $\partial \ell / \partial Q$}
+
+Using the chain rule:
+\[
+    \frac{\partial \ell}{\partial Q} = \frac{\partial \ell}{\partial A} \cdot \frac{\partial A}{\partial P} \cdot \frac{\partial P}{\partial S} \cdot \frac{\partial S}{\partial Q}
+\]
+
+\textbf{Step 1: $\partial A / \partial P$.}
+$A = PV$, so $\frac{\partial A_{id}}{\partial P_{ij}} = V_{jd}$. Let $G_A = \frac{\partial \ell}{\partial A}$.
+\[
+    \frac{\partial \ell}{\partial P_{ij}} = \sum_d G_{A,id} \cdot V_{jd} = (G_A V^\top)_{ij}
+\]
+Define $G_P = G_A V^\top \in \mathbb{R}^{T \times T}$.
+
+\textbf{Step 2: $\partial P / \partial S$ (per row).}
+For each row $i$ of $P$, the softmax Jacobian from Derivation 2 gives:
+\[
+    \frac{\partial \ell}{\partial S_{ij}} = \sum_k \frac{\partial \ell}{\partial P_{ik}} \cdot \frac{\partial P_{ik}}{\partial S_{ij}}
+    = \sum_k G_{P,ik} \cdot P_{ik}(\delta_{kj} - P_{ij})
+\]
+\[
+    = G_{P,ij} P_{ij} - P_{ij} \sum_k G_{P,ik} P_{ik}
+    = P_{ij}\left(G_{P,ij} - \sum_k G_{P,ik} P_{ik}\right)
+\]
+
+Defining $c_i = \sum_k G_{P,ik} P_{ik}$ (a scalar per row), this compactly becomes:
+\[
+    G_{S,ij} = P_{ij}(G_{P,ij} - c_i)
+\]
+In matrix form: $G_S = P \odot (G_P - \mathbf{c}\mathbf{1}^\top)$ where $\odot$ is elementwise and $c_i = \sum_j G_{P,ij} P_{ij}$.
+
+\textbf{Step 3: $\partial S / \partial Q$.}
+$S = QK^\top / \sqrt{d_k}$, so $\frac{\partial S_{ij}}{\partial Q_{id'}} = K_{jd'} / \sqrt{d_k}$.
+\[
+    \frac{\partial \ell}{\partial Q_{id'}} = \sum_j G_{S,ij} \cdot \frac{K_{jd'}}{\sqrt{d_k}}
+\]
+
+In matrix form:
+\[
+    \boxed{\frac{\partial \ell}{\partial Q} = \frac{1}{\sqrt{d_k}} \, G_S K}
+\]
+
+where $G_S = P \odot \bigl(G_A V^\top - (P \odot G_A V^\top)\mathbf{1}\mathbf{1}^\top\bigr)$.
+
+By symmetry (swapping the roles of Q and K in $S = QK^\top/\sqrt{d_k}$):
+\[
+    \frac{\partial \ell}{\partial K} = \frac{1}{\sqrt{d_k}} \, G_S^\top Q
+\]
+
+\hrule
+\vspace{1em}
+
+\section*{Derivation 4 --- Why Large Logits Kill Gradients (and Why $\sqrt{d_k}$ Fixes It)}
+
+From the softmax Jacobian $J = \text{diag}(\mathbf{p}) - \mathbf{p}\mathbf{p}^\top$:
+
+When attention scores $S_{ij}$ have large magnitudes (e.g., $\|S_{i\cdot}\|_\infty \gg 1$), the softmax output concentrates: one entry $p_{i,j^*} \approx 1$ and all others $p_{i,j} \approx 0$ for $j \neq j^*$.
+
+In this regime, the Jacobian $J$ degenerates:
+\[
+    J \approx \text{diag}(\mathbf{e}_{j^*}) - \mathbf{e}_{j^*}\mathbf{e}_{j^*}^\top \approx \mathbf{0}
+\]
+because every diagonal entry is either $p_{j^*}(1-p_{j^*}) \approx 0$ or $p_j(1-p_j) \approx 0$, and every off-diagonal entry $-p_i p_j \approx 0$ as well.
+
+\textbf{Consequence:} $G_S = P \odot (G_P - c_i) \approx \mathbf{0}$, so $\partial \ell / \partial Q \approx \mathbf{0}$ and $\partial \ell / \partial K \approx \mathbf{0}$. Gradients vanish. Training stalls.
+
+\textbf{Why does this happen without $\sqrt{d_k}$ scaling?}
+If $Q, K \sim \mathcal{N}(0, 1)$ elementwise, then:
+\[
+    \text{Var}(Q_i \cdot K_j) = \text{Var}\!\left(\sum_{r=1}^{d_k} Q_{ir} K_{jr}\right) = d_k
+\]
+since each term has variance 1 and they are independent. The standard deviation of raw dot products grows as $\sqrt{d_k}$.
+
+\textbf{With the scaling factor:}
+\[
+    S_{ij} = \frac{Q_i \cdot K_j}{\sqrt{d_k}} \implies \text{Var}(S_{ij}) = \frac{d_k}{d_k} = 1
+\]
+
+Now the scores have unit variance regardless of $d_k$, so softmax remains in an informative regime — neither too flat (entropy too high) nor too peaked (gradient too small). The $\sqrt{d_k}$ factor is precisely the normalisation that keeps the Jacobian of softmax non-degenerate throughout training.
+
+\vspace{2em}
+\hrule
+\vspace{0.5em}
+\begin{center}
+\textit{End of Task 2 Gradient Derivations}
+\end{center}
+
+\end{document}
